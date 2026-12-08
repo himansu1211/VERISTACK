@@ -35,9 +35,9 @@ export async function POST(req: NextRequest) {
       file?: { name?: string; type?: string; base64?: string } | null;
     };
 
-    // @modelcontextprotocol/server caps single HTTP JSON-RPC bodies at 4 MiB;
-    // seamlessly route larger base64 file uploads (>3.5 MiB) to the same NitroStack host's /api/scan.
-    if (Buffer.byteLength(rawText, 'utf8') > 3.5 * 1024 * 1024) {
+    // Route medium/large file payloads (>2 MiB base64 JSON, e.g. videos/PDFs/photos)
+    // directly to the NitroStack host's 35MB /api/scan endpoint to avoid double JSON-RPC framing.
+    if (Buffer.byteLength(rawText, 'utf8') > 2 * 1024 * 1024) {
       const mcpUrl = process.env.NITROSTACK_MCP_URL || 'http://localhost:3000/mcp';
       const portalScanUrl = mcpUrl.replace(/\/mcp\/?$/, '/api/scan');
       const upstream = await fetch(portalScanUrl, {

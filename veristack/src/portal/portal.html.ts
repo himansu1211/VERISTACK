@@ -406,6 +406,10 @@ function getDetectorScript(): string {
       function handleFiles(files) {
         const file = files && files[0];
         if (!file) return;
+        if (file.size > 24 * 1024 * 1024) {
+          resultBox.innerHTML = '<div class="card" style="margin-top:16px;border-color:#ef4444;color:#fca5a5;"><strong>File Too Large:</strong> ' + esc(file.name) + ' is ' + (file.size / (1024 * 1024)).toFixed(1) + ' MB. Max supported upload size is 24 MB.</div>';
+          return;
+        }
         const reader = new FileReader();
         reader.onload = () => {
           const dataUrl = String(reader.result || '');
@@ -479,17 +483,52 @@ function getDetectorScript(): string {
         updateCounter();
       });
 
+      function appendPngTextChunk(dataUrl, key, val) {
+        try {
+          const b64 = dataUrl.split(',')[1];
+          const raw = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+          if (raw.length < 24) return dataUrl;
+          const kBytes = Array.from(key).map((c) => c.charCodeAt(0));
+          const vBytes = Array.from(val).map((c) => c.charCodeAt(0));
+          const bodyLen = kBytes.length + 1 + vBytes.length;
+          const chunk = new Uint8Array(12 + bodyLen);
+          const dv = new DataView(chunk.buffer);
+          dv.setUint32(0, bodyLen, false);
+          chunk.set([116, 69, 88, 116], 4);
+          chunk.set(kBytes, 8);
+          chunk[8 + kBytes.length] = 0;
+          chunk.set(vBytes, 9 + kBytes.length);
+          let crc = 0xffffffff;
+          for (let i = 4; i < 8 + bodyLen; i++) {
+            crc ^= chunk[i];
+            for (let b = 0; b < 8; b++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+          }
+          dv.setUint32(8 + bodyLen, (crc ^ 0xffffffff) >>> 0, false);
+          const insertAt = raw.length - 12;
+          const out = new Uint8Array(raw.length + chunk.length);
+          out.set(raw.subarray(0, insertAt), 0);
+          out.set(chunk, insertAt);
+          out.set(raw.subarray(insertAt), insertAt + chunk.length);
+          let bin = '';
+          for (let i = 0; i < out.length; i++) bin += String.fromCharCode(out[i]);
+          return 'data:image/png;base64,' + btoa(bin);
+        } catch {
+          return dataUrl;
+        }
+      }
+
       document.getElementById('sample-image').addEventListener('click', () => {
         setMode('image'); textInput.value = ''; urlInput.value = ''; updateCounter();
-        const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+        const c = document.createElement('canvas'); c.width = 512; c.height = 512;
         const ctx = c.getContext('2d');
-        const g = ctx.createLinearGradient(0, 0, 128, 128);
+        const g = ctx.createLinearGradient(0, 0, 512, 512);
         g.addColorStop(0, '#38bdf8'); g.addColorStop(1, '#6366f1');
-        ctx.fillStyle = g; ctx.fillRect(0, 0, 128, 128);
-        const dataUrl = c.toDataURL('image/png');
-        uploadedFile = { name: 'sample-image.png', type: 'image/png', base64: dataUrl, size: 700 };
-        fileStatus.textContent = 'Loaded sample PNG image';
-        showFilePreview('sample-image.png', 'image/png', dataUrl);
+        ctx.fillStyle = g; ctx.fillRect(0, 0, 512, 512);
+        const rawUrl = c.toDataURL('image/png');
+        const dataUrl = appendPngTextChunk(rawUrl, 'parameters', 'photorealistic skyline\\nNegative prompt: blurry, watermark\\nSteps: 28, Sampler: Euler a, Model: Stable Diffusion XL');
+        uploadedFile = { name: 'sample-ai-render.png', type: 'image/png', base64: dataUrl, size: dataUrl.length };
+        fileStatus.textContent = 'Loaded sample AI-rendered PNG (with embedded Stable Diffusion tEXt chunk)';
+        showFilePreview('sample-ai-render.png', 'image/png', dataUrl);
       });
 
       document.getElementById('sample-video').addEventListener('click', () => {
@@ -564,17 +603,76 @@ function getDetectorScript(): string {
         renderHistory();
       }
 
+      function certPalette(cert, score) {
+        const decision = cert && cert.decision ? cert.decision : (score >= 68 ? 'FALSE' : score >= 36 ? 'INCONCLUSIVE' : 'TRUE');
+        if (decision === 'TRUE') {
+          return { decision: 'TRUE', stamp: 'CERTIFIED: TRUE (HUMAN / AUTHENTIC)', col: '#10b981', bg: 'rgba(16,185,129,0.14)' };
+        }
+        if (decision === 'FALSE') {
+          return { decision: 'FALSE', stamp: 'CERTIFIED: FALSE (AI-GENERATED / SYNTHETIC)', col: '#ef4444', bg: 'rgba(239,68,68,0.14)' };
+        }
+        return { decision: 'INCONCLUSIVE', stamp: 'INCONCLUSIVE (UNVERIFIED / MIXED SIGNALS)', col: '#f59e0b', bg: 'rgba(245,158,11,0.14)' };
+      }
+
+      function renderFlagCards(flags, isRed) {
+        const title = isRed ? 'Red Flags — AI / Risk Indicators (' + flags.length + ')' : 'Green Flags — Human / Provenance Signals (' + flags.length + ')';
+        const accent = isRed ? '#ef4444' : '#10b981';
+        const tint = isRed ? 'rgba(239,68,68,0.08)' : 'rgba(16,185,129,0.08)';
+        const emptyMsg = isRed ? 'No AI generation or manipulation red flags detected.' : 'No verified hardware or strong human provenance green flags detected.';
+        return '<div style="background:#060913;border:1px solid ' + accent + '44;border-radius:12px;padding:14px;">' +
+          '<div style="font-size:13px;font-weight:800;color:' + accent + ';margin-bottom:10px;text-transform:uppercase;letter-spacing:0.03em;">' + esc(title) + '</div>' +
+          (flags.length === 0
+            ? '<div style="font-size:12.5px;color:#94a3b8;">' + esc(emptyMsg) + '</div>'
+            : '<div style="display:flex;flex-direction:column;gap:8px;">' + flags.map((f) => {
+                const sign = isRed ? ('+' + Math.abs(f.scoreDelta || 0)) : ('-' + Math.abs(f.scoreDelta || 0));
+                return '<div style="background:' + tint + ';border:1px solid ' + accent + '33;border-left:3px solid ' + accent + ';border-radius:8px;padding:9px 10px;">' +
+                  '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:3px;">' +
+                  '<strong style="font-size:12.5px;color:#f8fafc;">' + esc(f.title) + '</strong>' +
+                  '<span style="font-size:10.5px;font-weight:800;padding:2px 7px;border-radius:999px;background:' + accent + '22;color:' + accent + ';">' + esc(f.severity) + ' • ' + esc(f.category) + ' • ' + sign + ' pts</span>' +
+                  '</div>' +
+                  '<div style="font-size:12px;color:#cbd5e1;line-height:1.45;">' + esc(f.detail) + '</div></div>';
+              }).join('') + '</div>') +
+          '</div>';
+      }
+
       function renderResult(data, recordHistory = true) {
         lastResult = data;
         const score = data.overallAiScore ?? data.deepfakeScore ?? data.overallDeepfakeScore ?? 0;
         const humanPct = Math.max(0, 100 - score);
-        const col = score >= 68 ? '#ef4444' : score >= 36 ? '#f59e0b' : '#10b981';
-        const title = humanLabel(data.verdict, score);
+        const cert = data.certification || {};
+        const cp = certPalette(cert, score);
+        const col = cp.col;
+        const title = cert.truthStatement || humanLabel(data.verdict, score);
+        const certaintyPct = cert.certaintyPercent ?? Math.max(score, humanPct);
+        const certaintyTier = cert.certaintyTier || 'MEDIUM';
         if (recordHistory) saveHistory(data, score);
 
         const r = 42;
         const circ = 2 * Math.PI * r;
         const offset = circ - (score / 100) * circ;
+
+        let uploadHtml = '';
+        const facts = data.uploadInspection && Array.isArray(data.uploadInspection.keyFacts) ? data.uploadInspection.keyFacts : [];
+        if (facts.length > 0) {
+          uploadHtml =
+            '<div style="margin:14px 0;background:#060913;border:1px solid rgba(56,189,248,0.28);border-radius:12px;padding:14px;">' +
+            '<div style="font-size:13px;font-weight:800;color:#7dd3fc;text-transform:uppercase;letter-spacing:0.03em;margin-bottom:10px;">Identified Upload Details &amp; Forensics</div>' +
+            '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;">' +
+            facts.map((kf) =>
+              '<div style="background:rgba(15,23,42,0.8);border:1px solid rgba(148,163,184,0.16);border-radius:8px;padding:8px 10px;">' +
+              '<div style="font-size:10.5px;font-weight:700;color:#94a3b8;text-transform:uppercase;">' + esc(kf.label) + '</div>' +
+              '<div style="font-size:12.5px;font-weight:600;color:#f8fafc;word-break:break-word;margin-top:2px;">' + esc(kf.value) + '</div></div>'
+            ).join('') +
+            '</div></div>';
+        }
+
+        const redFlags = Array.isArray(data.redFlags) ? data.redFlags : [];
+        const greenFlags = Array.isArray(data.greenFlags) ? data.greenFlags : [];
+        const flagsHtml =
+          '<div class="grid-2" style="margin:14px 0;">' +
+          renderFlagCards(redFlags, true) +
+          renderFlagCards(greenFlags, false) +
+          '</div>';
 
         let detailsHtml = '';
         if (Array.isArray(data.lines)) {
@@ -630,14 +728,28 @@ function getDetectorScript(): string {
             ['Software Tag', ex.software || 'None'],
             ['AI Generator Marker', ex.aiSoftwareDetected || 'None detected'],
           ];
-          detailsHtml = '<h3 style="margin:16px 0 8px;font-size:15px;">Image Provenance &amp; Camera EXIF Breakdown</h3><div style="background:#060913;border:1px solid rgba(148,163,184,0.2);border-radius:10px;overflow:hidden;">' +
-            rows.map(([k, v]) => '<div style="display:grid;grid-template-columns:165px 1fr;padding:8px 12px;font-size:12.5px;border-bottom:1px solid rgba(148,163,184,0.12);"><strong style="color:#94a3b8;">' + esc(k) + '</strong><span>' + esc(v) + '</span></div>').join('') +
+          if (data.pngTextChunks && Object.keys(data.pngTextChunks).length > 0) {
+            for (const [pk, pv] of Object.entries(data.pngTextChunks)) {
+              rows.push(['PNG Chunk [' + pk + ']', String(pv)]);
+            }
+          }
+          detailsHtml = '<h3 style="margin:16px 0 8px;font-size:15px;">Image Provenance, Chunks &amp; EXIF Breakdown</h3><div style="background:#060913;border:1px solid rgba(148,163,184,0.2);border-radius:10px;overflow:hidden;">' +
+            rows.map(([k, v]) => '<div style="display:grid;grid-template-columns:180px 1fr;padding:8px 12px;font-size:12.5px;border-bottom:1px solid rgba(148,163,184,0.12);"><strong style="color:#94a3b8;">' + esc(k) + '</strong><span style="word-break:break-word;">' + esc(v) + '</span></div>').join('') +
             '</div>';
         }
 
-        const signalsHtml = (data.signals || []).map((s) => '<span class="pill" style="margin:3px;">' + esc(s) + '</span>').join('');
         resultBox.innerHTML =
-          '<div class="card" style="margin-top:20px;border-color:' + col + '66;background:rgba(6,9,19,0.88);">' +
+          '<div class="card" style="margin-top:20px;border:2px solid ' + col + '88;background:rgba(6,9,19,0.94);">' +
+          '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px;padding:12px 14px;border-radius:10px;background:' + cp.bg + ';border:1px solid ' + col + '55;margin-bottom:16px;">' +
+          '<div>' +
+          '<span style="display:inline-block;padding:4px 12px;border-radius:999px;font-size:12px;font-weight:900;letter-spacing:0.05em;background:' + col + ';color:#04101f;">' + esc(cp.stamp) + '</span>' +
+          '<div style="font-size:12.5px;color:#e2e8f0;margin-top:6px;">Certainty: <strong>' + certaintyPct + '%</strong> (' + esc(String(certaintyTier).replace(/_/g, ' ')) + ') • Red Flags: <strong>' + redFlags.length + '</strong> • Green Flags: <strong>' + greenFlags.length + '</strong></div>' +
+          '</div>' +
+          '<div style="text-align:right;font-size:11.5px;color:#cbd5e1;" class="mono">' +
+          '<div>Cert ID: <strong>' + esc(cert.certificateId || ('VS-' + (data.sha256 || '').slice(0, 10))) + '</strong></div>' +
+          '<div>Issued: ' + esc(cert.issuedAt || data.analyzedAt || '') + '</div>' +
+          '</div></div>' +
+
           '<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:18px;margin-bottom:14px;">' +
           '<div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;">' +
           '<svg width="104" height="104" viewBox="0 0 104 104" aria-label="AI probability gauge">' +
@@ -645,18 +757,26 @@ function getDetectorScript(): string {
           '<circle cx="52" cy="52" r="' + r + '" fill="none" stroke="' + col + '" stroke-width="10" stroke-linecap="round" stroke-dasharray="' + circ + '" stroke-dashoffset="' + offset + '" transform="rotate(-90 52 52)"/>' +
           '<text x="52" y="57" text-anchor="middle" fill="#f8fafc" font-size="20" font-weight="800">' + score + '%</text>' +
           '</svg>' +
-          '<div><div style="font-size:11px;color:#94a3b8;text-transform:uppercase;font-weight:700;">Detection Result • Confidence: ' + esc(data.confidence || 'MEDIUM') + '</div>' +
-          '<div style="font-size:24px;font-weight:800;color:' + col + ';">' + esc(title) + '</div>' +
-          '<div style="font-size:13px;color:#cbd5e1;margin-top:2px;">AI Probability: <strong>' + score + '%</strong> • Human / Authentic: <strong>' + humanPct + '%</strong></div>' +
+          '<div style="max-width:520px;"><div style="font-size:11px;color:#94a3b8;text-transform:uppercase;font-weight:700;">Verification Verdict • AI Likelihood vs. Human Authenticity</div>' +
+          '<div style="font-size:21px;font-weight:800;color:' + col + ';margin:2px 0;">' + esc(title) + '</div>' +
+          '<div style="font-size:13px;color:#cbd5e1;">AI Probability: <strong>' + score + '%</strong> • Human / Authentic: <strong>' + humanPct + '%</strong></div>' +
+          (cert.summaryStatement ? '<div style="font-size:12.5px;color:#e2e8f0;margin-top:6px;">' + esc(cert.summaryStatement) + '</div>' : '') +
           '</div></div>' +
           '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
-          '<button type="button" id="print-report-btn" class="btn">Print Report</button>' +
+          '<button type="button" id="print-report-btn" class="btn">Print Official Certificate</button>' +
           '<button type="button" id="download-cert-btn" class="btn btn-primary">Download Certificate (.json)</button>' +
           '</div></div>' +
-          '<div style="margin-bottom:12px;">' + signalsHtml + '</div>' +
+
+          (cert.recommendation ? '<div style="padding:10px 12px;border-radius:9px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.25);font-size:12.5px;color:#bae6fd;margin-bottom:14px;"><strong>Certification Guidance:</strong> ' + esc(cert.recommendation) + '</div>' : '') +
+
+          uploadHtml +
+          flagsHtml +
           detailsHtml +
-          '<div class="mono" style="margin-top:14px;font-size:11.5px;color:#94a3b8;word-break:break-all;">SHA-256: ' + esc(data.sha256 || '') + (data.cached ? ' • Cached' : '') + '</div>' +
-          '</div>';
+          '<div class="mono" style="margin-top:14px;padding-top:10px;border-top:1px solid rgba(148,163,184,0.16);font-size:11px;color:#94a3b8;word-break:break-all;">' +
+          'SHA-256: ' + esc(data.sha256 || '') +
+          (cert.sealHmacSha256 ? ' • HMAC Seal: ' + esc(cert.sealHmacSha256.slice(0, 24)) + '…' : '') +
+          (data.cached ? ' • Cached Result' : '') +
+          '</div></div>';
 
         const toggleBtn = document.getElementById('toggle-flagged-btn');
         if (toggleBtn) {
@@ -679,7 +799,7 @@ function getDetectorScript(): string {
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
-          a.download = 'veristack-report-' + (lastResult.sha256 || 'audit').slice(0, 12) + '.json';
+          a.download = (cert.certificateId || ('veristack-report-' + (lastResult.sha256 || 'audit').slice(0, 12))) + '.json';
           a.click();
           URL.revokeObjectURL(url);
         });

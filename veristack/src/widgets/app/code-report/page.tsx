@@ -2,7 +2,15 @@
 
 import React, { useMemo, useState } from 'react';
 import { useDisplayMode, useTheme, useWidgetSDK, useWidgetState } from '@nitrostack/widgets';
-import { AuditCertificate } from '../../components/AuditCertificate';
+import {
+  AuditCertificate,
+  type WidgetCertification,
+  type WidgetFlagItem,
+} from '../../components/AuditCertificate';
+import {
+  FlagsAndDetailsPanel,
+  type UploadInspectionSummary,
+} from '../../components/FlagsAndDetailsPanel';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,6 +30,10 @@ interface CodeReportData {
   language: string;
   filename?: string;
   signals: string[];
+  redFlags?: WidgetFlagItem[];
+  greenFlags?: WidgetFlagItem[];
+  uploadInspection?: UploadInspectionSummary;
+  certification?: WidgetCertification;
   metrics: {
     totalLines: number;
     codeLines: number;
@@ -138,7 +150,9 @@ export default function CodeReportWidget() {
               border: `1px solid ${verdictColor}55`,
             }}
           >
-            {data.verdict.replace('_', ' ')}
+            {data.certification?.decision
+              ? `${data.certification.decision} • ${data.certification.certaintyPercent}%`
+              : data.verdict.replace('_', ' ')}
           </span>
           <div>
             <div style={{ fontSize: 13, fontWeight: 700 }}>
@@ -304,24 +318,13 @@ export default function CodeReportWidget() {
 
         {activeTab === 'signals' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {data.signals.map((sig, i) => (
-                <span
-                  key={i}
-                  style={{
-                    padding: '5px 10px',
-                    borderRadius: 999,
-                    fontSize: 11,
-                    fontWeight: 600,
-                    background: palette.surface,
-                    border: `1px solid ${palette.border}`,
-                    color: palette.text,
-                  }}
-                >
-                  {sig}
-                </span>
-              ))}
-            </div>
+            <FlagsAndDetailsPanel
+              certification={data.certification}
+              redFlags={data.redFlags}
+              greenFlags={data.greenFlags}
+              uploadInspection={data.uploadInspection}
+              isDark={isDark}
+            />
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
               <div style={{ background: palette.surface, padding: 10, borderRadius: 8, border: `1px solid ${palette.border}` }}>
                 <div style={{ fontSize: 11, color: palette.muted }}>Line-Length StdDev</div>
@@ -354,6 +357,9 @@ export default function CodeReportWidget() {
             analyzedAt={data.analyzedAt}
             engine={data.engine}
             signals={data.signals}
+            certification={data.certification}
+            redFlags={data.redFlags}
+            greenFlags={data.greenFlags}
             payload={data}
             isDark={isDark}
           />

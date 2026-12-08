@@ -175,6 +175,12 @@ a:hover {
   gap: 14px;
 }
 
+.grid-3 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+}
+
 .pill {
   display: inline-flex;
   align-items: center;

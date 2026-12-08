@@ -4,6 +4,47 @@ import React, { useEffect, useRef, useState } from 'react';
 
 export type ScanMode = 'auto' | 'document' | 'image' | 'code' | 'video';
 
+interface ForensicFlag {
+  id: string;
+  polarity: 'RED' | 'GREEN';
+  severity: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
+  category: string;
+  title: string;
+  detail: string;
+  scoreDelta: number;
+}
+
+interface UploadInspectionProfile {
+  modality: string;
+  sourceMethod: string;
+  fileName?: string;
+  detectedFormat: string;
+  byteSizeLabel?: string;
+  entropyBitsPerByte?: number;
+  keyFacts: Array<{ label: string; value: string }>;
+}
+
+interface CertificationReport {
+  certificateId: string;
+  decision: 'TRUE' | 'FALSE' | 'INCONCLUSIVE';
+  truthStatement: string;
+  isAuthenticHuman: boolean | null;
+  isAiGenerated: boolean | null;
+  certaintyPercent: number;
+  certaintyTier: string;
+  aiProbability: number;
+  humanProbability: number;
+  redFlagCount: number;
+  greenFlagCount: number;
+  criticalRedFlagCount: number;
+  summaryStatement: string;
+  recommendation: string;
+  sha256: string;
+  sealHmacSha256: string;
+  issuedAt: string;
+  policyVersion: string;
+}
+
 interface CodeLine {
   lineNumber: number;
   content: string;
@@ -42,6 +83,11 @@ interface ScanResult {
   overallDeepfakeScore?: number;
   confidence?: string;
   signals?: string[];
+  redFlags?: ForensicFlag[];
+  greenFlags?: ForensicFlag[];
+  uploadInspection?: UploadInspectionProfile;
+  certification?: CertificationReport;
+  pngTextChunks?: Record<string, string>;
   lines?: CodeLine[];
   sentences?: DocSentence[];
   pdfMetadata?: Record<string, string | number | boolean>;
@@ -51,9 +97,9 @@ interface ScanResult {
   format?: string;
   dimensions?: { width: number; height: number };
   sha256?: string;
+  analyzedAt?: string;
   cached?: boolean;
-  redactionsApplied?: number;
-  detectionSources?: string[];
+  piiRedactedCount?: number;
   filename?: string;
   sourceLabel?: string;
   [key: string]: unknown;
@@ -62,6 +108,7 @@ interface ScanResult {
 interface HistoryEntry {
   label: string;
   score: number;
+  decision?: 'TRUE' | 'FALSE' | 'INCONCLUSIVE';
   data: ScanResult;
 }
 
@@ -79,10 +126,30 @@ function extractScore(data: ScanResult): number {
   return data.overallAiScore ?? data.deepfakeScore ?? data.overallDeepfakeScore ?? 0;
 }
 
-function getScoreColor(score: number): string {
-  if (score >= 68) return '#ef4444';
-  if (score >= 36) return '#f59e0b';
-  return '#10b981';
+function getDecisionStyle(cert: CertificationReport | undefined, score: number) {
+  const decision = cert?.decision || (score >= 68 ? 'FALSE' : score >= 36 ? 'INCONCLUSIVE' : 'TRUE');
+  if (decision === 'TRUE') {
+    return {
+      decision,
+      color: '#10b981',
+      bg: 'rgba(16, 185, 129, 0.14)',
+      stamp: 'CERTIFIED: TRUE (HUMAN / AUTHENTIC)',
+    };
+  }
+  if (decision === 'FALSE') {
+    return {
+      decision,
+      color: '#ef4444',
+      bg: 'rgba(239, 68, 68, 0.14)',
+      stamp: 'CERTIFIED: FALSE (AI-GENERATED / SYNTHETIC)',
+    };
+  }
+  return {
+    decision,
+    color: '#f59e0b',
+    bg: 'rgba(245, 158, 11, 0.14)',
+    stamp: 'INCONCLUSIVE (STRIPPED PROVENANCE / MIXED SIGNALS)',
+  };
 }
 
 function humanVerdictLabel(verdict: string, score: number): string {
@@ -113,6 +180,40 @@ function decodeUtf8Base64(dataUrl: string): string {
     return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
   } catch {
     return '';
+  }
+}
+
+function appendPngTextChunk(dataUrl: string, key: string, val: string): string {
+  try {
+    const b64 = dataUrl.split(',')[1];
+    const raw = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    if (raw.length < 24) return dataUrl;
+    const kBytes = Array.from(key).map((c) => c.charCodeAt(0));
+    const vBytes = Array.from(val).map((c) => c.charCodeAt(0));
+    const bodyLen = kBytes.length + 1 + vBytes.length;
+    const chunk = new Uint8Array(12 + bodyLen);
+    const dv = new DataView(chunk.buffer);
+    dv.setUint32(0, bodyLen, false);
+    chunk.set([116, 69, 88, 116], 4);
+    chunk.set(kBytes, 8);
+    chunk[8 + kBytes.length] = 0;
+    chunk.set(vBytes, 9 + kBytes.length);
+    let crc = 0xffffffff;
+    for (let i = 4; i < 8 + bodyLen; i++) {
+      crc ^= chunk[i];
+      for (let b = 0; b < 8; b++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
+    dv.setUint32(8 + bodyLen, (crc ^ 0xffffffff) >>> 0, false);
+    const insertAt = raw.length - 12;
+    const out = new Uint8Array(raw.length + chunk.length);
+    out.set(raw.subarray(0, insertAt), 0);
+    out.set(chunk, insertAt);
+    out.set(raw.subarray(insertAt), insertAt + chunk.length);
+    let bin = '';
+    for (let i = 0; i < out.length; i++) bin += String.fromCharCode(out[i]);
+    return 'data:image/png;base64,' + btoa(bin);
+  } catch {
+    return dataUrl;
   }
 }
 
@@ -151,12 +252,16 @@ export function ScannerClient({ initialMode = 'auto' }: { initialMode?: ScanMode
 
   function saveHistory(data: ScanResult) {
     const score = extractScore(data);
+    const decision = data.certification?.decision;
     const label =
       data.filename ||
       (data.sourceLabel && !data.sourceLabel.startsWith('data:') ? data.sourceLabel.slice(0, 22) : '') ||
       data.tool.replace('inspect_', '').replace(/_/g, ' ');
     setHistory((prev) => {
-      const next = [{ label, score, data }, ...prev.filter((x) => !data.sha256 || x.data?.sha256 !== data.sha256)].slice(0, 6);
+      const next = [
+        { label, score, decision, data },
+        ...prev.filter((x) => !data.sha256 || x.data?.sha256 !== data.sha256),
+      ].slice(0, 6);
       try {
         localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
       } catch {
@@ -182,6 +287,10 @@ export function ScannerClient({ initialMode = 'auto' }: { initialMode?: ScanMode
 
   function handleSelectedFile(selected: File | null | undefined) {
     if (!selected) return;
+    if (selected.size > 24 * 1024 * 1024) {
+      setError(`File "${selected.name}" is ${(selected.size / (1024 * 1024)).toFixed(1)} MB. Max supported upload size is 24 MB.`);
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       const base64 = String(reader.result || '');
@@ -231,8 +340,8 @@ export function ScannerClient({ initialMode = 'auto' }: { initialMode?: ScanMode
         }),
       });
       const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Verification failed');
+      if (!res.ok || data.error) {
+        throw new Error(data.message || data.error || 'Verification failed');
       }
       setResult(data as ScanResult);
       saveHistory(data as ScanResult);
@@ -291,18 +400,22 @@ export function ScannerClient({ initialMode = 'auto' }: { initialMode?: ScanMode
     setUrl('');
     setError(null);
     const canvas = document.createElement('canvas');
-    canvas.width = 128;
-    canvas.height = 128;
+    canvas.width = 512;
+    canvas.height = 512;
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      const g = ctx.createLinearGradient(0, 0, 128, 128);
+      const g = ctx.createLinearGradient(0, 0, 512, 512);
       g.addColorStop(0, '#38bdf8');
       g.addColorStop(1, '#6366f1');
       ctx.fillStyle = g;
-      ctx.fillRect(0, 0, 128, 128);
+      ctx.fillRect(0, 0, 512, 512);
     }
-    const base64 = canvas.toDataURL('image/png');
-    setFile({ name: 'sample-image.png', type: 'image/png', base64, size: 700 });
+    const base64 = appendPngTextChunk(
+      canvas.toDataURL('image/png'),
+      'parameters',
+      'photorealistic skyline\nNegative prompt: blurry, watermark\nSteps: 28, Sampler: Euler a, Model: Stable Diffusion XL',
+    );
+    setFile({ name: 'sample-ai-render.png', type: 'image/png', base64, size: base64.length });
   }
 
   function loadSampleVideo() {
@@ -320,6 +433,18 @@ export function ScannerClient({ initialMode = 'auto' }: { initialMode?: ScanMode
     setFile({ name: 'sample-sora-clip.mp4', type: 'video/mp4', base64, size: bytes.length });
   }
 
+  function downloadCertificate() {
+    if (!result) return;
+    const json = JSON.stringify(result, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const dlUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = dlUrl;
+    a.download = `${result.certification?.certificateId || `veristack-report-${(result.sha256 || 'audit').slice(0, 12)}`}.json`;
+    a.click();
+    URL.revokeObjectURL(dlUrl);
+  }
+
   function copyCertificate() {
     if (!result) return;
     navigator.clipboard.writeText(JSON.stringify(result, null, 2));
@@ -333,10 +458,16 @@ export function ScannerClient({ initialMode = 'auto' }: { initialMode?: ScanMode
 
   const score = result ? extractScore(result) : 0;
   const humanPct = Math.max(0, 100 - score);
-  const scoreColor = getScoreColor(score);
+  const cert = result?.certification;
+  const dStyle = getDecisionStyle(cert, score);
+  const scoreColor = dStyle.color;
   const radius = 42;
   const circumference = 2 * Math.PI * radius;
   const strokeOffset = circumference - (score / 100) * circumference;
+
+  const redFlags = result?.redFlags || [];
+  const greenFlags = result?.greenFlags || [];
+  const uploadFacts = result?.uploadInspection?.keyFacts || [];
 
   const visibleCodeLines = result?.lines
     ? flaggedOnly
@@ -391,7 +522,7 @@ export function ScannerClient({ initialMode = 'auto' }: { initialMode?: ScanMode
             Upload an image, PDF, DOCX, text file, source code, or video
           </div>
           <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
-            Drag &amp; drop here or click to browse (max 15 MB) • All analysis stays zero-trust
+            Drag &amp; drop here or click to browse (max 24 MB) • Generates a certified TRUE / FALSE forensic report
           </div>
           {file && (
             <div style={{ marginTop: 10, display: 'inline-flex', alignItems: 'center', gap: 10 }}>
@@ -447,7 +578,7 @@ export function ScannerClient({ initialMode = 'auto' }: { initialMode?: ScanMode
             value={text}
             onChange={(e) => setText(e.target.value)}
             rows={6}
-            placeholder="Paste an article, student essay, PDF excerpt, or source code snippet to check whether it was written by AI or a human..."
+            placeholder="Paste an article, student essay, PDF excerpt, or source code snippet to check whether it is TRUE (Human / Authentic) or FALSE (AI-Generated)..."
             style={{
               width: '100%',
               background: '#050811',
@@ -529,10 +660,10 @@ export function ScannerClient({ initialMode = 'auto' }: { initialMode?: ScanMode
               Human Code
             </button>
             <button type="button" className="btn" style={{ padding: '5px 10px', fontSize: 12 }} onClick={loadSampleImage}>
-              Sample Image
+              AI Image
             </button>
             <button type="button" className="btn" style={{ padding: '5px 10px', fontSize: 12 }} onClick={loadSampleVideo}>
-              Sample Video
+              AI Video
             </button>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
@@ -571,6 +702,7 @@ export function ScannerClient({ initialMode = 'auto' }: { initialMode?: ScanMode
                 setError(null);
               }}
             >
+              {item.decision ? `[${item.decision}] ` : ''}
               {item.label} • {item.score}%
             </button>
           ))}
@@ -607,10 +739,54 @@ export function ScannerClient({ initialMode = 'auto' }: { initialMode?: ScanMode
             marginTop: 18,
             padding: 18,
             borderRadius: 12,
-            border: `1px solid ${scoreColor}66`,
+            border: `2px solid ${scoreColor}88`,
             background: '#050811',
           }}
         >
+          {/* TRUE / FALSE Certification Stamp Banner */}
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 14,
+              padding: '12px 14px',
+              borderRadius: 10,
+              background: dStyle.bg,
+              border: `1px solid ${scoreColor}66`,
+              marginBottom: 16,
+            }}
+          >
+            <div>
+              <span
+                style={{
+                  display: 'inline-block',
+                  padding: '4px 12px',
+                  borderRadius: 999,
+                  fontSize: 12,
+                  fontWeight: 900,
+                  letterSpacing: '0.04em',
+                  background: scoreColor,
+                  color: '#04101f',
+                }}
+              >
+                {dStyle.stamp}
+              </span>
+              <div style={{ fontSize: 12.5, color: '#e2e8f0', marginTop: 6 }}>
+                Certainty: <strong>{cert?.certaintyPercent ?? Math.max(score, humanPct)}%</strong> (
+                {(cert?.certaintyTier || result.confidence || 'MEDIUM').replace(/_/g, ' ')}) • Red Flags:{' '}
+                <strong>{redFlags.length}</strong> • Green Flags: <strong>{greenFlags.length}</strong>
+              </div>
+            </div>
+            <div className="mono" style={{ textAlign: 'right', fontSize: 11.5, color: '#cbd5e1' }}>
+              <div>
+                Cert ID: <strong>{cert?.certificateId || `VS-CERT-${(result.sha256 || '').slice(0, 12).toUpperCase()}`}</strong>
+              </div>
+              <div>Issued: {cert?.issuedAt || result.analyzedAt || 'Now'}</div>
+            </div>
+          </div>
+
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 16, marginBottom: 14 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
               <svg width="104" height="104" viewBox="0 0 104 104" aria-label="AI probability gauge">
@@ -631,61 +807,185 @@ export function ScannerClient({ initialMode = 'auto' }: { initialMode?: ScanMode
                   {score}%
                 </text>
               </svg>
-              <div>
+              <div style={{ maxWidth: 520 }}>
                 <div style={{ fontSize: 11.5, color: 'var(--muted)', textTransform: 'uppercase', fontWeight: 700 }}>
-                  Detection Result • Confidence: {result.confidence || 'MEDIUM'}
-                </div>
-                <div style={{ fontSize: 22, fontWeight: 800, color: scoreColor }}>
                   {humanVerdictLabel(result.verdict, score)}
                 </div>
-                <div style={{ fontSize: 13, color: '#cbd5e1', marginTop: 2 }}>
+                <div style={{ fontSize: 21, fontWeight: 800, color: scoreColor, margin: '2px 0' }}>
+                  {cert?.truthStatement || humanVerdictLabel(result.verdict, score)}
+                </div>
+                <div style={{ fontSize: 13, color: '#cbd5e1' }}>
                   AI Probability: <strong>{score}%</strong> • Human / Authentic: <strong>{humanPct}%</strong>
                 </div>
+                {cert?.summaryStatement && (
+                  <div style={{ fontSize: 12.5, color: '#e2e8f0', marginTop: 6 }}>{cert.summaryStatement}</div>
+                )}
               </div>
             </div>
 
             <div className="no-print" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button type="button" className="btn" onClick={copyCertificate}>
-                {copied ? 'Copied JSON!' : 'Download Certificate (.json)'}
+                {copied ? 'Copied JSON!' : 'Copy Certificate'}
+              </button>
+              <button type="button" className="btn btn-primary" onClick={downloadCertificate}>
+                Download Certificate (.json)
               </button>
               <button type="button" className="btn" onClick={() => window.print()}>
-                Print Report
+                Print Official Certificate
               </button>
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-            {result.detectionSources?.map((src) => (
-              <span key={src} className="pill">
-                Engine: {src}
-              </span>
-            ))}
-            {result.sha256 && <span className="pill mono">SHA-256: {result.sha256.slice(0, 14)}…</span>}
-            {typeof result.redactionsApplied === 'number' && result.redactionsApplied > 0 && (
-              <span className="pill">PII Redacted: {result.redactionsApplied}</span>
-            )}
-            {result.cached && <span className="pill">Cache Hit</span>}
-          </div>
-
-          {result.signals && result.signals.length > 0 && (
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
-              {result.signals.map((sig, i) => (
-                <span
-                  key={i}
-                  style={{
-                    fontSize: 12,
-                    padding: '4px 10px',
-                    borderRadius: 999,
-                    background: 'rgba(148, 163, 184, 0.1)',
-                    border: '1px solid var(--border)',
-                    color: '#e2e8f0',
-                  }}
-                >
-                  {sig}
-                </span>
-              ))}
+          {cert?.recommendation && (
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: 9,
+                background: 'rgba(56, 189, 248, 0.08)',
+                border: '1px solid rgba(56, 189, 248, 0.25)',
+                fontSize: 12.5,
+                color: '#bae6fd',
+                marginBottom: 14,
+              }}
+            >
+              <strong>Certification Guidance:</strong> {cert.recommendation}
             </div>
           )}
+
+          {/* Identified Upload Details */}
+          {uploadFacts.length > 0 && (
+            <div
+              style={{
+                marginBottom: 14,
+                background: '#090d16',
+                border: '1px solid rgba(56, 189, 248, 0.28)',
+                borderRadius: 12,
+                padding: 14,
+              }}
+            >
+              <div
+                style={{
+                  fontSize: 12.5,
+                  fontWeight: 800,
+                  color: '#7dd3fc',
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.03em',
+                  marginBottom: 10,
+                }}
+              >
+                Identified Upload Details &amp; Forensics
+              </div>
+              <div className="grid-3">
+                {uploadFacts.map((kf, i) => (
+                  <div
+                    key={i}
+                    style={{
+                      background: 'rgba(15, 23, 42, 0.85)',
+                      border: '1px solid var(--border)',
+                      borderRadius: 8,
+                      padding: '8px 10px',
+                    }}
+                  >
+                    <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>
+                      {kf.label}
+                    </div>
+                    <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text)', wordBreak: 'break-word', marginTop: 2 }}>
+                      {kf.value}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Side-by-Side Red Flags vs. Green Flags */}
+          <div className="grid-2" style={{ marginBottom: 14 }}>
+            <div style={{ background: '#090d16', border: '1px solid rgba(239, 68, 68, 0.35)', borderRadius: 12, padding: 14 }}>
+              <div style={{ fontSize: 12.5, fontWeight: 800, color: '#ef4444', marginBottom: 10, textTransform: 'uppercase' }}>
+                Red Flags — AI / Risk Indicators ({redFlags.length})
+              </div>
+              {redFlags.length === 0 ? (
+                <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+                  No AI generation or manipulation red flags detected.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {redFlags.map((f) => (
+                    <div
+                      key={f.id}
+                      style={{
+                        background: 'rgba(239, 68, 68, 0.08)',
+                        border: '1px solid rgba(239, 68, 68, 0.25)',
+                        borderLeft: '3px solid #ef4444',
+                        borderRadius: 8,
+                        padding: '8px 10px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 3 }}>
+                        <strong style={{ fontSize: 12.5 }}>{f.title}</strong>
+                        <span
+                          style={{
+                            fontSize: 10.5,
+                            fontWeight: 800,
+                            padding: '2px 7px',
+                            borderRadius: 999,
+                            background: 'rgba(239, 68, 68, 0.18)',
+                            color: '#fca5a5',
+                          }}
+                        >
+                          {f.severity} • {f.category} • +{Math.abs(f.scoreDelta)} pts
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 12, color: '#cbd5e1' }}>{f.detail}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div style={{ background: '#090d16', border: '1px solid rgba(16, 185, 129, 0.35)', borderRadius: 12, padding: 14 }}>
+              <div style={{ fontSize: 12.5, fontWeight: 800, color: '#10b981', marginBottom: 10, textTransform: 'uppercase' }}>
+                Green Flags — Human / Provenance Signals ({greenFlags.length})
+              </div>
+              {greenFlags.length === 0 ? (
+                <div style={{ fontSize: 12.5, color: 'var(--muted)' }}>
+                  No verified hardware or strong human provenance green flags detected.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {greenFlags.map((f) => (
+                    <div
+                      key={f.id}
+                      style={{
+                        background: 'rgba(16, 185, 129, 0.08)',
+                        border: '1px solid rgba(16, 185, 129, 0.25)',
+                        borderLeft: '3px solid #10b981',
+                        borderRadius: 8,
+                        padding: '8px 10px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 3 }}>
+                        <strong style={{ fontSize: 12.5 }}>{f.title}</strong>
+                        <span
+                          style={{
+                            fontSize: 10.5,
+                            fontWeight: 800,
+                            padding: '2px 7px',
+                            borderRadius: 999,
+                            background: 'rgba(16, 185, 129, 0.18)',
+                            color: '#6ee7b7',
+                          }}
+                        >
+                          {f.severity} • {f.category} • -{Math.abs(f.scoreDelta)} pts
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 12, color: '#cbd5e1' }}>{f.detail}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
 
           {Array.isArray(result.sentences) && (
             <div style={{ marginTop: 14 }}>
@@ -796,7 +1096,7 @@ export function ScannerClient({ initialMode = 'auto' }: { initialMode?: ScanMode
               >
                 {visibleCodeLines.length > 0 ? (
                   visibleCodeLines.map((l) => {
-                    const lc = getScoreColor(l.aiProbability);
+                    const lc = l.aiProbability >= 68 ? '#ef4444' : l.aiProbability >= 45 ? '#f59e0b' : '#10b981';
                     return (
                       <div
                         key={l.lineNumber}
@@ -856,7 +1156,7 @@ export function ScannerClient({ initialMode = 'auto' }: { initialMode?: ScanMode
                 }}
               >
                 {result.frameTimeline.map((f) => {
-                  const fc = getScoreColor(f.syntheticProbability);
+                  const fc = f.syntheticProbability >= 68 ? '#ef4444' : f.syntheticProbability >= 40 ? '#f59e0b' : '#10b981';
                   return (
                     <div
                       key={f.frameIndex}
@@ -894,7 +1194,7 @@ export function ScannerClient({ initialMode = 'auto' }: { initialMode?: ScanMode
 
           {result.exifSummary && (
             <div style={{ marginTop: 14 }}>
-              <h3 style={{ margin: '0 0 8px', fontSize: 15 }}>Image Provenance &amp; Camera EXIF Breakdown</h3>
+              <h3 style={{ margin: '0 0 8px', fontSize: 15 }}>Image Provenance, Chunks &amp; EXIF Breakdown</h3>
               <div style={{ border: '1px solid var(--border)', borderRadius: 10, overflow: 'hidden', background: '#090d16' }}>
                 {[
                   ['C2PA Credentials', String(result.c2paStatus || 'UNSIGNED').replace(/_/g, ' ')],
@@ -911,24 +1211,46 @@ export function ScannerClient({ initialMode = 'auto' }: { initialMode?: ScanMode
                   ],
                   ['Software Tag', result.exifSummary.software || 'None'],
                   ['AI Generator Marker', result.exifSummary.aiSoftwareDetected || 'None detected'],
+                  ...(result.pngTextChunks
+                    ? Object.entries(result.pngTextChunks).map(([k, v]) => [`PNG Chunk [${k}]`, v])
+                    : []),
                 ].map(([label, val]) => (
                   <div
                     key={label}
                     style={{
                       display: 'grid',
-                      gridTemplateColumns: '170px 1fr',
+                      gridTemplateColumns: '175px 1fr',
                       padding: '8px 12px',
                       fontSize: 12.5,
                       borderBottom: '1px solid rgba(148,163,184,0.12)',
                     }}
                   >
                     <strong style={{ color: 'var(--muted)' }}>{label}</strong>
-                    <span>{val}</span>
+                    <span style={{ wordBreak: 'break-word' }}>{val}</span>
                   </div>
                 ))}
               </div>
             </div>
           )}
+
+          <div
+            className="mono"
+            style={{
+              marginTop: 14,
+              paddingTop: 10,
+              borderTop: '1px solid var(--border)',
+              fontSize: 11,
+              color: 'var(--muted)',
+              wordBreak: 'break-all',
+            }}
+          >
+            SHA-256: {result.sha256 || ''}
+            {cert?.sealHmacSha256 ? ` • HMAC Seal: ${cert.sealHmacSha256.slice(0, 24)}…` : ''}
+            {result.cached ? ' • Cache Hit' : ''}
+            {typeof result.piiRedactedCount === 'number' && result.piiRedactedCount > 0
+              ? ` • PII Redacted: ${result.piiRedactedCount}`
+              : ''}
+          </div>
         </div>
       )}
     </div>

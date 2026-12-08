@@ -2,6 +2,31 @@
 
 import React, { useState } from 'react';
 
+export interface WidgetFlagItem {
+  id: string;
+  polarity: 'RED' | 'GREEN';
+  severity: string;
+  category: string;
+  title: string;
+  detail: string;
+  scoreDelta: number;
+}
+
+export interface WidgetCertification {
+  certificateId: string;
+  decision: 'TRUE' | 'FALSE' | 'INCONCLUSIVE';
+  truthStatement: string;
+  certaintyPercent: number;
+  certaintyTier: string;
+  redFlagCount: number;
+  greenFlagCount: number;
+  summaryStatement: string;
+  recommendation: string;
+  sealHmacSha256: string;
+  issuedAt: string;
+  policyVersion: string;
+}
+
 export interface AuditCertificateProps {
   tool: string;
   verdict: string;
@@ -12,6 +37,9 @@ export interface AuditCertificateProps {
   analyzedAt: string;
   engine: string;
   signals: string[];
+  certification?: WidgetCertification;
+  redFlags?: WidgetFlagItem[];
+  greenFlags?: WidgetFlagItem[];
   payload: unknown;
   isDark: boolean;
 }
@@ -26,14 +54,27 @@ export function AuditCertificate({
   analyzedAt,
   engine,
   signals,
+  certification,
+  redFlags,
+  greenFlags,
   payload,
   isDark,
 }: AuditCertificateProps) {
   const [copied, setCopied] = useState(false);
 
+  const certId = certification?.certificateId || `VS-CERT-${sha256.slice(0, 12).toUpperCase()}`;
+  const decision = certification?.decision || (score >= 68 ? 'FALSE' : score >= 36 ? 'INCONCLUSIVE' : 'TRUE');
+  const decisionColor = decision === 'TRUE' ? '#10b981' : decision === 'FALSE' ? '#ef4444' : '#f59e0b';
+
   const certificateJson = JSON.stringify(
     {
-      schema: 'veristack.audit-certificate.v1',
+      schema: 'veristack.audit-certificate.v2',
+      certificateId: certId,
+      decision,
+      truthStatement: certification?.truthStatement,
+      certaintyPercent: certification?.certaintyPercent,
+      certaintyTier: certification?.certaintyTier,
+      sealHmacSha256: certification?.sealHmacSha256,
       tool,
       verdict,
       [scoreLabel]: score,
@@ -41,6 +82,8 @@ export function AuditCertificate({
       sha256,
       analyzedAt,
       engine,
+      redFlags: redFlags || [],
+      greenFlags: greenFlags || [],
       signals,
       evidence: payload,
     },
@@ -54,7 +97,6 @@ export function AuditCertificate({
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Fallback for restricted sandbox iframes
       const area = document.createElement('textarea');
       area.value = certificateJson;
       document.body.appendChild(area);
@@ -71,7 +113,7 @@ export function AuditCertificate({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `veristack-certificate-${sha256.slice(0, 12)}.json`;
+    a.download = `${certId}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -87,7 +129,7 @@ export function AuditCertificate({
     <div
       style={{
         background: cardBg,
-        border: `1px solid ${borderCol}`,
+        border: `1px solid ${decisionColor}66`,
         borderRadius: 10,
         padding: 14,
         color: textMain,
@@ -104,11 +146,26 @@ export function AuditCertificate({
         }}
       >
         <div>
-          <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', color: '#38bdf8' }}>
-            Cryptographic Audit Certificate
+          <span
+            style={{
+              display: 'inline-block',
+              padding: '3px 9px',
+              borderRadius: 999,
+              background: decisionColor,
+              color: '#04101f',
+              fontSize: 10,
+              fontWeight: 900,
+              letterSpacing: '0.04em',
+              marginBottom: 5,
+            }}
+          >
+            CERTIFIED: {decision} ({certification?.certaintyPercent ?? Math.max(score, 100 - score)}% CERTAINTY)
+          </span>
+          <div style={{ fontSize: 12, fontWeight: 700, color: '#38bdf8' }}>
+            {certId} • Cryptographic Audit Certificate
           </div>
           <div style={{ fontSize: 11, color: textMuted, marginTop: 2 }}>
-            Engine: {engine} • Timestamp: {analyzedAt}
+            Engine: {engine} • Issued: {analyzedAt}
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
@@ -147,6 +204,22 @@ export function AuditCertificate({
         </div>
       </div>
 
+      {certification && (
+        <div
+          style={{
+            padding: '8px 10px',
+            borderRadius: 8,
+            background: `${decisionColor}16`,
+            border: `1px solid ${decisionColor}44`,
+            fontSize: 11.5,
+            marginBottom: 10,
+          }}
+        >
+          <div style={{ fontWeight: 700, marginBottom: 2 }}>{certification.truthStatement}</div>
+          <div style={{ color: textMuted }}>{certification.recommendation}</div>
+        </div>
+      )}
+
       <div
         style={{
           padding: '8px 10px',
@@ -159,7 +232,14 @@ export function AuditCertificate({
           border: `1px solid ${borderCol}`,
         }}
       >
-        <span style={{ color: '#10b981', fontWeight: 700 }}>SHA-256:</span> {sha256}
+        <div>
+          <span style={{ color: '#10b981', fontWeight: 700 }}>SHA-256:</span> {sha256}
+        </div>
+        {certification?.sealHmacSha256 && (
+          <div style={{ marginTop: 3 }}>
+            <span style={{ color: '#38bdf8', fontWeight: 700 }}>HMAC Seal:</span> {certification.sealHmacSha256}
+          </div>
+        )}
       </div>
 
       <pre

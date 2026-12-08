@@ -21,7 +21,7 @@ function getRequestBaseUrl(req: any): string {
   return `${proto}://${host}`;
 }
 
-function readJsonBodyWithLimit(req: any, res: any, next: () => void, maxBytes = 25 * 1024 * 1024): void {
+function readJsonBodyWithLimit(req: any, res: any, next: () => void, maxBytes = 35 * 1024 * 1024): void {
   if (req.body !== undefined) {
     next();
     return;
@@ -39,9 +39,12 @@ function readJsonBodyWithLimit(req: any, res: any, next: () => void, maxBytes = 
   req.on('data', (chunk: Buffer) => {
     if (aborted) return;
     total += chunk.length;
-    if (total > maxBytes) {
+      if (total > maxBytes) {
       aborted = true;
-      res.status(413).json({ error: true, message: 'Request payload exceeds 25MB limit.' });
+      res.status(413).json({
+        error: true,
+        message: `Uploaded payload exceeds the ${Math.round(maxBytes / (1024 * 1024))}MB JSON limit (~24MB binary file).`,
+      });
       req.destroy?.();
       return;
     }
@@ -77,25 +80,48 @@ function readJsonBodyWithLimit(req: any, res: any, next: () => void, maxBytes = 
   providers: [],
 })
 export class PortalModule {
+  private _started = false;
+
+  /**
+   * Registers PortalModule as a dynamic module so McpApplicationFactory adds it
+   * to NitroStackServer.modules and executes PortalModule.start() automatically.
+   */
+  static forRoot() {
+    return {
+      module: PortalModule,
+      providers: [],
+    };
+  }
+
   async start() {
+    if (this._started) return;
     const container = DIContainer.getInstance();
     if (!container.has('NitroStackServer')) return;
     const server = container.resolve<NitroStackServer>('NitroStackServer');
     const httpTransport = server.getHttpTransport();
     const app = httpTransport?.getApp?.();
     if (!app) return;
+    this._started = true;
 
-    // 1. Replace default 100kb express.json parser and remove generic GET / docs route
-    const stack = app._router?.stack;
+    // 1. Replace default 100kb express.json parser on Express 4 (_router) and remove starter GET / route
+    const stack = (app as any)._router?.stack;
+    let replacedJsonParser = false;
     if (Array.isArray(stack)) {
       for (let i = stack.length - 1; i >= 0; i--) {
         const layer = stack[i];
-        if (layer?.name === 'jsonParser') {
-          layer.handle = (req: any, res: any, next: () => void) => readJsonBodyWithLimit(req, res, next);
+        if (layer?.name === 'jsonParser' || layer?.handle?.name === 'jsonParser') {
+          layer.handle = (req: any, res: any, next: () => void) =>
+            readJsonBodyWithLimit(req, res, next, 35 * 1024 * 1024);
+          replacedJsonParser = true;
         } else if (layer?.route?.path === '/' && layer?.route?.methods?.get) {
           stack.splice(i, 1);
         }
       }
+    }
+    if (!replacedJsonParser) {
+      app.use((req: any, res: any, next: () => void) =>
+        readJsonBodyWithLimit(req, res, next, 35 * 1024 * 1024),
+      );
     }
 
     // 2. Ensure x-api-key header is permitted in CORS preflight

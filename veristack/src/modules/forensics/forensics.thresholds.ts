@@ -1,6 +1,18 @@
 export const VERISTACK_METHODOLOGY_THRESHOLDS = {
-  version: '1.0.0',
-  updatedAt: '2026-12-07',
+  version: '2.0.0',
+  updatedAt: '2026-12-08',
+  certificationPolicy: {
+    TRUE: 'Certified Authentic / Human-Originated when AI score is within the authentic threshold band and zero CRITICAL/HIGH red flags are triggered.',
+    FALSE: 'Certified AI-Generated / Synthetic when AI score meets the synthetic threshold or any CRITICAL AI marker (generator signature, prompt chunk, C2PA algorithmic credential) is detected.',
+    INCONCLUSIVE: 'Mid-band mixed signals or stripped EXIF/C2PA provenance without explicit AI generator markers; manual review or original camera media requested.',
+    certaintyTiers: {
+      CONCLUSIVE: '88-99% binary certainty',
+      HIGH_CERTAINTY: '74-87% binary certainty',
+      MODERATE_CERTAINTY: '66-73% binary certainty',
+      CONTESTED: '50-67% (Inconclusive / Contested)',
+    },
+    sealing: 'Every scan receives a deterministic Certificate ID (VS-CERT-...) and one-way HMAC-SHA256 seal bound to SHA-256 content hash, verdict, and timestamp.',
+  },
   scoringScale: {
     range: '0 - 100 (higher = higher synthetic / AI generation likelihood)',
     code: {
@@ -11,15 +23,15 @@ export const VERISTACK_METHODOLOGY_THRESHOLDS = {
     document: {
       HUMAN_AUTHORED: { min: 0, max: 35, summary: 'High sentence-length burstiness, rich lexical diversity, organic voice.' },
       AI_ASSISTED: { min: 36, max: 67, summary: 'Blended cadence or partial template/LLM transition phrasing.' },
-      AI_GENERATED: { min: 68, max: 100, summary: 'Low burstiness, repetitive LLM discourse clichés, or synthetic PDF producer.' },
+      AI_GENERATED: { min: 68, max: 100, summary: 'Low burstiness, repetitive LLM discourse clichés, or synthetic PDF/DOCX producer.' },
     },
     image: {
       AUTHENTIC_CAPTURE: { min: 0, max: 35, summary: 'Physical camera EXIF sensor/lens data and/or verified hardware C2PA manifest.' },
-      SUSPICIOUS_NO_PROVENANCE: { min: 36, max: 67, summary: 'Unsigned image missing EXIF camera sensor metadata.' },
-      SYNTHETIC_IMAGE: { min: 68, max: 100, summary: 'Generative AI metadata, diffusion parameters, C2PA algorithmic declaration, or GenAI detection.' },
+      SUSPICIOUS_NO_PROVENANCE: { min: 36, max: 67, summary: 'Unsigned image missing EXIF camera sensor metadata (common in screenshots/social media).' },
+      SYNTHETIC_IMAGE: { min: 68, max: 100, summary: 'Generative AI metadata, PNG diffusion prompt chunks, C2PA algorithmic declaration, or GenAI detection.' },
     },
     video: {
-      AUTHENTIC_VIDEO: { min: 0, max: 37, summary: 'Consistent container tracks, audio-sync alignment, or verified hardware C2PA provenance.' },
+      AUTHENTIC_VIDEO: { min: 0, max: 37, summary: 'Consistent container tracks, audio-sync alignment, device tags, or verified hardware C2PA provenance.' },
       LIKELY_MANIPULATED: { min: 38, max: 67, summary: 'Re-muxed stream lacking provenance or exhibiting timeline/AV drift anomalies.' },
       SYNTHETIC_DEEPFAKE: { min: 68, max: 100, summary: 'AI video generator signatures or high synthetic frame-timeline anomaly scores.' },
     },

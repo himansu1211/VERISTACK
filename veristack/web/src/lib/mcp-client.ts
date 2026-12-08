@@ -63,7 +63,13 @@ async function sendMcpRequest<T>(
   });
 
   if (!resp.ok) {
-    throw new Error(`MCP HTTP error ${resp.status}`);
+    let detail = '';
+    try {
+      detail = (await resp.text()).trim();
+    } catch {
+      detail = '';
+    }
+    throw new Error(`MCP HTTP error ${resp.status}${detail ? `: ${detail.slice(0, 220)}` : ''}`);
   }
 
   const text = await resp.text();

@@ -25,7 +25,7 @@ import { PortalModule } from './portal/portal.module.js';
   imports: [
     ConfigModule.forRoot(),
     ForensicsModule,
-    PortalModule,
+    PortalModule.forRoot(),
   ],
   providers: [
     SystemHealthCheck,

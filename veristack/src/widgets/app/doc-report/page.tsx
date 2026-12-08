@@ -2,7 +2,15 @@
 
 import React, { useMemo, useState } from 'react';
 import { useDisplayMode, useTheme, useWidgetSDK, useWidgetState } from '@nitrostack/widgets';
-import { AuditCertificate } from '../../components/AuditCertificate';
+import {
+  AuditCertificate,
+  type WidgetCertification,
+  type WidgetFlagItem,
+} from '../../components/AuditCertificate';
+import {
+  FlagsAndDetailsPanel,
+  type UploadInspectionSummary,
+} from '../../components/FlagsAndDetailsPanel';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,6 +30,10 @@ interface DocReportData {
   filename?: string;
   sourceType: 'text' | 'pdf' | 'file';
   signals: string[];
+  redFlags?: WidgetFlagItem[];
+  greenFlags?: WidgetFlagItem[];
+  uploadInspection?: UploadInspectionSummary;
+  certification?: WidgetCertification;
   pdfMetadata: Record<string, string>;
   metrics: {
     wordCount: number;
@@ -134,7 +146,9 @@ export default function DocReportWidget() {
               border: `1px solid ${verdictColor}55`,
             }}
           >
-            {data.verdict.replace('_', ' ')}
+            {data.certification?.decision
+              ? `${data.certification.decision} • ${data.certification.certaintyPercent}%`
+              : data.verdict.replace('_', ' ')}
           </span>
           <div>
             <div style={{ fontSize: 13, fontWeight: 700 }}>
@@ -272,23 +286,13 @@ export default function DocReportWidget() {
 
         {activeTab === 'metadata' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {data.signals.map((sig, idx) => (
-                <span
-                  key={idx}
-                  style={{
-                    padding: '5px 10px',
-                    borderRadius: 999,
-                    fontSize: 11,
-                    fontWeight: 600,
-                    background: palette.surface,
-                    border: `1px solid ${palette.border}`,
-                  }}
-                >
-                  {sig}
-                </span>
-              ))}
-            </div>
+            <FlagsAndDetailsPanel
+              certification={data.certification}
+              redFlags={data.redFlags}
+              greenFlags={data.greenFlags}
+              uploadInspection={data.uploadInspection}
+              isDark={isDark}
+            />
 
             <div style={{ border: `1px solid ${palette.border}`, borderRadius: 8, overflow: 'hidden' }}>
               <div style={{ padding: '8px 10px', background: palette.surface, fontSize: 11, fontWeight: 700, borderBottom: `1px solid ${palette.border}` }}>
@@ -330,6 +334,9 @@ export default function DocReportWidget() {
             analyzedAt={data.analyzedAt}
             engine={data.engine}
             signals={data.signals}
+            certification={data.certification}
+            redFlags={data.redFlags}
+            greenFlags={data.greenFlags}
             payload={data}
             isDark={isDark}
           />

@@ -2,7 +2,15 @@
 
 import React, { useMemo, useState } from 'react';
 import { useDisplayMode, useTheme, useWidgetSDK, useWidgetState } from '@nitrostack/widgets';
-import { AuditCertificate } from '../../components/AuditCertificate';
+import {
+  AuditCertificate,
+  type WidgetCertification,
+  type WidgetFlagItem,
+} from '../../components/AuditCertificate';
+import {
+  FlagsAndDetailsPanel,
+  type UploadInspectionSummary,
+} from '../../components/FlagsAndDetailsPanel';
 
 export const dynamic = 'force-dynamic';
 
@@ -57,6 +65,10 @@ interface MediaReportData {
   };
   frameTimeline?: VideoFrameReport[];
   signals: string[];
+  redFlags?: WidgetFlagItem[];
+  greenFlags?: WidgetFlagItem[];
+  uploadInspection?: UploadInspectionSummary;
+  certification?: WidgetCertification;
   sha256: string;
   analyzedAt: string;
   engine: string;
@@ -153,7 +165,9 @@ export default function MediaReportWidget() {
               border: `1px solid ${verdictColor}55`,
             }}
           >
-            {data.verdict.replace(/_/g, ' ')}
+            {data.certification?.decision
+              ? `${data.certification.decision} • ${data.certification.certaintyPercent}%`
+              : data.verdict.replace(/_/g, ' ')}
           </span>
           <div>
             <div style={{ fontSize: 13, fontWeight: 700, maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -317,23 +331,13 @@ export default function MediaReportWidget() {
               </div>
             )}
 
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              {data.signals.map((sig, i) => (
-                <span
-                  key={i}
-                  style={{
-                    padding: '5px 10px',
-                    borderRadius: 999,
-                    fontSize: 11,
-                    fontWeight: 600,
-                    background: palette.surface,
-                    border: `1px solid ${palette.border}`,
-                  }}
-                >
-                  {sig}
-                </span>
-              ))}
-            </div>
+            <FlagsAndDetailsPanel
+              certification={data.certification}
+              redFlags={data.redFlags}
+              greenFlags={data.greenFlags}
+              uploadInspection={data.uploadInspection}
+              isDark={isDark}
+            />
           </div>
         )}
 
@@ -405,6 +409,9 @@ export default function MediaReportWidget() {
             analyzedAt={data.analyzedAt}
             engine={data.engine}
             signals={data.signals}
+            certification={data.certification}
+            redFlags={data.redFlags}
+            greenFlags={data.greenFlags}
             payload={data}
             isDark={isDark}
           />
