@@ -1,0 +1,10 @@
+{
+  "/api/scan/route": "/api/scan",
+  "/robots.txt/route": "/robots.txt",
+  "/sitemap.xml/route": "/sitemap.xml",
+  "/opengraph-image/route": "/opengraph-image",
+  "/_not-found/page": "/_not-found",
+  "/scanner/page": "/scanner",
+  "/methodology/page": "/methodology",
+  "/page": "/"
+}

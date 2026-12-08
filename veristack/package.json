@@ -1,0 +1,35 @@
+{
+  "name": "veristack",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "VeriStack — Multimodal AI Authenticity & Provenance MCP Firewall",
+  "scripts": {
+    "dev": "nitrostack-cli dev",
+    "build": "nitrostack-cli build",
+    "start": "npm run build && nitrostack-cli start",
+    "start:prod": "nitrostack-cli start",
+    "upgrade": "nitrostack-cli upgrade",
+    "install:all": "nitrostack-cli install",
+    "widget": "npm --prefix src/widgets",
+    "web:dev": "npm --prefix web run dev",
+    "web:build": "npm --prefix web run build",
+    "web:start": "npm --prefix web run start"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.0.0",
+    "@nitrostack/core": "^1",
+    "dotenv": "^16.3.1",
+    "exifr": "^7.1.3",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@nitrostack/cli": "^1",
+    "@types/node": "^22.10.0",
+    "typescript": "^5.3.3"
+  },
+  "author": "VeriStack Team",
+  "nitrostack": {
+    "skillsVersion": "1.0.0"
+  }
+}

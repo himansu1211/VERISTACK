@@ -1,0 +1,40 @@
+{
+  "skills": {
+    "nitrostack-auth-security": {
+      "commit": "316bb2ecb3a92a1ee92e2a4f6021a7750842673a",
+      "computedHash": "91a0fd37bea036ec641ce0263c736a9b44c91fae6b0df976fe5d6f1c9c03e377",
+      "skillPath": "skills/auth-security/SKILL.md",
+      "source": "nitrocloudofficial/skills",
+      "sourceType": "github"
+    },
+    "nitrostack-mcp-app-architecture": {
+      "commit": "316bb2ecb3a92a1ee92e2a4f6021a7750842673a",
+      "computedHash": "e3dcdcc06cae6ab9effe31ab671eb5eb45bae7b701ef05e30f5523ccdf25e9c2",
+      "skillPath": "skills/mcp-app-architecture/SKILL.md",
+      "source": "nitrocloudofficial/skills",
+      "sourceType": "github"
+    },
+    "nitrostack-middleware-pipeline": {
+      "commit": "316bb2ecb3a92a1ee92e2a4f6021a7750842673a",
+      "computedHash": "102fa5ae2bcde9be53cec008f2ac72f33be0ee4ebf849e9b73aee0bfcfaf5d48",
+      "skillPath": "skills/middleware-pipeline/SKILL.md",
+      "source": "nitrocloudofficial/skills",
+      "sourceType": "github"
+    },
+    "nitrostack-tools-resources-prompts": {
+      "commit": "316bb2ecb3a92a1ee92e2a4f6021a7750842673a",
+      "computedHash": "17f0730f6b7d7e2562a7392863c9a7c5959447d5777403dde0ea2f241978dfaa",
+      "skillPath": "skills/tools-resources-prompts/SKILL.md",
+      "source": "nitrocloudofficial/skills",
+      "sourceType": "github"
+    },
+    "nitrostack-ui-widgets": {
+      "commit": "316bb2ecb3a92a1ee92e2a4f6021a7750842673a",
+      "computedHash": "6a1f8facf4c97fd330d6854b411a5743726c2c10ea1912234ad0810d69103440",
+      "skillPath": "skills/ui-widgets/SKILL.md",
+      "source": "nitrocloudofficial/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

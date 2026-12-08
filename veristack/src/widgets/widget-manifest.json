@@ -1,0 +1,116 @@
+{
+  "version": "1.0.0",
+  "widgets": [
+    {
+      "uri": "/code-report",
+      "name": "Code Authenticity Heatmap",
+      "description": "Line-by-line AST, lexical, and human-craft code authenticity inspector",
+      "examples": [
+        {
+          "name": "Synthetic LLM Code Example",
+          "description": "Flagged textbook LLM boilerplate and narrated comments",
+          "data": {
+            "tool": "inspect_code_authenticity",
+            "verdict": "SYNTHETIC_CODE",
+            "overallAiScore": 78,
+            "confidence": "HIGH",
+            "language": "typescript",
+            "filename": "handler.ts",
+            "signals": ["High narrated comment density (33%)", "Generic LLM identifiers detected (2 hits)"],
+            "metrics": {
+              "totalLines": 6,
+              "codeLines": 4,
+              "commentLines": 2,
+              "commentDensity": 0.333,
+              "lineLengthStdDev": 10.2,
+              "genericIdentifierCount": 2,
+              "humanCraftSignals": 0,
+              "boilerplateCount": 1
+            },
+            "lines": [
+              { "lineNumber": 1, "content": "// Step 1: Initialize helper function", "aiProbability": 82, "reason": "Narrated textbook/step comment" },
+              { "lineNumber": 2, "content": "export async function handleData(responseData: unknown[]) {", "aiProbability": 79, "reason": "Generic LLM identifier naming" }
+            ],
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "analyzedAt": "2026-12-07T10:00:00.000Z",
+            "engine": "veristack-ast-lexical-v1"
+          }
+        }
+      ],
+      "tags": ["forensics", "code", "heatmap"]
+    },
+    {
+      "uri": "/doc-report",
+      "name": "Document X-Ray Report",
+      "description": "Sentence-level prose burstiness and PDF Producer metadata forensic inspector",
+      "examples": [
+        {
+          "name": "AI Prose + HeadlessChrome PDF",
+          "description": "Flags repetitive transition clichés and headless PDF metadata",
+          "data": {
+            "tool": "inspect_document_authenticity",
+            "verdict": "AI_GENERATED",
+            "overallAiScore": 84,
+            "confidence": "HIGH",
+            "sourceType": "pdf",
+            "signals": ["AI transition clichés detected (2 hits)", "Automated PDF generator metadata detected (headlesschrome)"],
+            "pdfMetadata": { "Producer": "HeadlessChrome" },
+            "metrics": {
+              "wordCount": 34,
+              "sentenceCount": 2,
+              "avgSentenceLength": 17,
+              "sentenceLengthStdDev": 1,
+              "burstiness": 0.059,
+              "lexicalDiversity": 0.82,
+              "clicheCount": 2
+            },
+            "sentences": [
+              { "index": 0, "text": "In conclusion, it is important to note that navigating complexities requires leverage.", "wordCount": 13, "aiProbability": 85, "reason": "LLM transition phrase" }
+            ],
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "analyzedAt": "2026-12-07T10:00:00.000Z",
+            "engine": "veristack-stylometry-v1"
+          }
+        }
+      ],
+      "tags": ["forensics", "document", "pdf"]
+    },
+    {
+      "uri": "/media-report",
+      "name": "Media Provenance & Timeline",
+      "description": "C2PA Content Credentials, EXIF hardware sensor audit, and video frame timeline scrubber",
+      "examples": [
+        {
+          "name": "Video Timeline Example",
+          "description": "Shows per-frame deepfake probability bars across a sampled video",
+          "data": {
+            "tool": "inspect_video_deepfake",
+            "verdict": "LIKELY_MANIPULATED",
+            "overallDeepfakeScore": 48,
+            "confidence": "MEDIUM",
+            "sourceLabel": "sample.mp4",
+            "format": "mp4",
+            "byteSize": 524288,
+            "c2paStatus": "UNSIGNED",
+            "containerSummary": {
+              "majorBrand": "isom",
+              "hasAudioTrack": true,
+              "hasVideoTrack": true,
+              "atomCount": 4
+            },
+            "frameTimeline": [
+              { "frameIndex": 1, "timestampSec": 0, "syntheticProbability": 45, "audioSyncDeltaMs": 12 },
+              { "frameIndex": 2, "timestampSec": 1.5, "syntheticProbability": 52, "audioSyncDeltaMs": 18 }
+            ],
+            "signals": ["No C2PA Content Credentials box present in video container"],
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+            "analyzedAt": "2026-12-07T10:00:00.000Z",
+            "engine": "veristack-container-timeline-v1"
+          }
+        }
+      ],
+      "tags": ["forensics", "image", "video", "c2pa"]
+    }
+  ],
+  "generatedAt": "2026-12-07T16:30:00.000Z"
+}
