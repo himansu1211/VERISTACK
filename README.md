@@ -1,5 +1,7 @@
 # VeriStack — Multimodal AI Authenticity & Provenance Firewall
 
+live link- https://veristack-6b169311-himansus-org-aed067f2.app.nitrocloud.ai/
+
 VeriStack is a zero-trust forensic MCP server and interactive AI detector built with the **NitroStack MCP Framework** (`@nitrostack/core` & `@nitrostack/widgets`) plus a standalone Next.js 15 App Router SSR portal in `web/`.
 
 ## Architecture
